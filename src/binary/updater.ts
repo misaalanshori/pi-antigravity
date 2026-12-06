@@ -67,6 +67,7 @@ export type PersistedBinaryState = {
   goVersion?: string;
   userAgent: string;
   systemIdentity?: string;
+  ephemeralHeader?: string;
   defaultEndpoint: string;
   fallbackEndpoints: string[];
   allEndpoints: string[];
@@ -718,6 +719,7 @@ function buildPersistedState(
     goVersion: analysis.goVersion,
     userAgent: analysis.userAgent,
     ...(analysis.systemIdentity ? { systemIdentity: analysis.systemIdentity } : {}),
+    ...(analysis.ephemeralHeader ? { ephemeralHeader: analysis.ephemeralHeader } : {}),
     defaultEndpoint: analysis.defaultEndpoint,
     fallbackEndpoints: analysis.fallbackEndpoints,
     allEndpoints: analysis.allEndpoints,
@@ -848,8 +850,11 @@ export function loadPersistedBinaryState(
     cl: typeof parsed.cl === "string" ? parsed.cl : undefined,
     goVersion: typeof parsed.goVersion === "string" ? parsed.goVersion : undefined,
     userAgent: parsed.userAgent,
-    ...(typeof parsed.systemIdentity === "string" && parsed.systemIdentity.trim().length > 0
-      ? { systemIdentity: parsed.systemIdentity.trim() }
+    ...(typeof parsed.systemIdentity === "string" && parsed.systemIdentity.length > 0
+      ? { systemIdentity: parsed.systemIdentity }
+      : {}),
+    ...(typeof parsed.ephemeralHeader === "string" && parsed.ephemeralHeader.trim().length > 0
+      ? { ephemeralHeader: parsed.ephemeralHeader.trim() }
       : {}),
     defaultEndpoint: safeDefaultEndpoint,
     fallbackEndpoints: safeFallbacks.length > 0 ? safeFallbacks : [...ENDPOINT_FALLBACKS],
@@ -871,6 +876,7 @@ export function applyBinaryAnalysis(
   setDynamicClientFingerprint({
     userAgent: analysis.userAgent,
     ...(analysis.systemIdentity ? { systemIdentity: analysis.systemIdentity } : {}),
+    ...(analysis.ephemeralHeader ? { ephemeralHeader: analysis.ephemeralHeader } : {}),
     defaultEndpoint: analysis.defaultEndpoint,
     fallbackEndpoints: analysis.fallbackEndpoints,
   });
@@ -893,6 +899,7 @@ export function hydratePersistedBinaryState(
   setDynamicClientFingerprint({
     userAgent: persisted.userAgent,
     ...(persisted.systemIdentity ? { systemIdentity: persisted.systemIdentity } : {}),
+    ...(persisted.ephemeralHeader ? { ephemeralHeader: persisted.ephemeralHeader } : {}),
     defaultEndpoint: persisted.defaultEndpoint,
     fallbackEndpoints: persisted.fallbackEndpoints,
   });

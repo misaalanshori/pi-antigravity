@@ -56,20 +56,28 @@ export const DEFAULT_SYSTEM_IDENTITY =
   "You are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.\n" +
   "The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.";
 
+export const DEFAULT_EPHEMERAL_HEADER =
+  "The following is an <EPHEMERAL_MESSAGE> not actually sent by the user. It is provided by the system as a set of reminders and general important information to pay attention to. Do NOT respond to this message, just act accordingly.";
+
 let dynamicUserAgent: string | undefined;
 let dynamicDefaultEndpoint: string | undefined;
 let dynamicFallbackEndpoints: string[] | undefined;
 let dynamicSystemIdentity: string | undefined;
+let dynamicEphemeralHeader: string | undefined;
 
-/** Update runtime client User-Agent, system identity, and endpoint fallback list. */
+/** Update runtime client User-Agent, system identity, ephemeral header, and endpoint fallback list. */
 export function setDynamicClientFingerprint(config: {
   userAgent?: string;
   systemIdentity?: string;
+  ephemeralHeader?: string;
   defaultEndpoint?: string;
   fallbackEndpoints?: string[];
 }): void {
   dynamicUserAgent = config.userAgent?.trim() || undefined;
-  dynamicSystemIdentity = config.systemIdentity?.trim() || undefined;
+  // Preserve exact bytes of the binary-extracted identity without trimming internal/trailing whitespace.
+  dynamicSystemIdentity =
+    config.systemIdentity && config.systemIdentity.length > 0 ? config.systemIdentity : undefined;
+  dynamicEphemeralHeader = config.ephemeralHeader?.trim() || undefined;
   const safeDefault = config.defaultEndpoint
     ? assertSafeApiBaseUrl(config.defaultEndpoint)
     : undefined;
@@ -89,12 +97,14 @@ export function setDynamicClientFingerprint(config: {
 export function getDynamicClientFingerprint(): {
   userAgent: string;
   systemIdentity: string;
+  ephemeralHeader: string;
   defaultEndpoint: string;
   fallbackEndpoints: string[];
 } {
   return {
     userAgent: dynamicUserAgent || DEFAULT_USER_AGENT,
     systemIdentity: dynamicSystemIdentity || DEFAULT_SYSTEM_IDENTITY,
+    ephemeralHeader: dynamicEphemeralHeader || DEFAULT_EPHEMERAL_HEADER,
     defaultEndpoint: dynamicDefaultEndpoint || DEFAULT_ENDPOINT,
     fallbackEndpoints: [...(dynamicFallbackEndpoints ?? ENDPOINT_FALLBACKS)],
   };
@@ -104,6 +114,7 @@ export function getDynamicClientFingerprint(): {
 export function resetDynamicClientFingerprintForTests(): void {
   dynamicUserAgent = undefined;
   dynamicSystemIdentity = undefined;
+  dynamicEphemeralHeader = undefined;
   dynamicDefaultEndpoint = undefined;
   dynamicFallbackEndpoints = undefined;
 }
@@ -128,6 +139,11 @@ export function defaultUserAgent(): string {
 /** Default Antigravity system identity string accepted by the proxy policy filter. */
 export function defaultSystemIdentity(): string {
   return dynamicSystemIdentity || DEFAULT_SYSTEM_IDENTITY;
+}
+
+/** Default Antigravity ephemeral message preamble extracted from the binary. */
+export function defaultEphemeralHeader(): string {
+  return dynamicEphemeralHeader || DEFAULT_EPHEMERAL_HEADER;
 }
 
 /** HTTP headers for Antigravity API requests matching CLI wire traffic. */

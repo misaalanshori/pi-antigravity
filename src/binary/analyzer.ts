@@ -60,6 +60,7 @@ export type BinaryAnalysisResult = {
   goVersion?: string;
   userAgent: string;
   systemIdentity?: string;
+  ephemeralHeader?: string;
   defaultEndpoint: string;
   fallbackEndpoints: string[];
   allEndpoints: string[];
@@ -597,38 +598,72 @@ function buildCatalogFromDiscovered(
   return buildAntigravityCatalog(rawModels, fallback);
 }
 
+/**
+ * Evaluate Go `text/template` comments and `if`/`else`/`end` blocks with default
+ * (false) flags while honoring `{{-` / `-}}` whitespace-trim markers byte-for-byte.
+ */
 function renderIdentityTemplate(raw: string): string | undefined {
-  let rendered = raw.replace(/\{\{-?\s*\/\*[\s\S]*?\*\/\s*-?\}\}/g, "");
+  // Strip Go template comments while applying their trim markers (`{{-` / `-}}`).
+  let rendered = raw.replace(
+    /([ \t\r\n]*)\{\{(-)?\s*\/\*[\s\S]*?\*\/\s*(-)?\}\}([ \t\r\n]*)/g,
+    (_full, leadWs: string, trimLeft?: string, trimRight?: string, trailWs?: string) =>
+      `${trimLeft ? "" : leadWs}${trimRight ? "" : trailWs}`,
+  );
+
+  // Evaluate innermost if/else/end blocks (default flags evaluate false -> else branch).
   const innerIfPattern =
-    /\{\{-?\s*if\s+([^}]+?)\s*-?\}\}((?:(?!\{\{-?\s*(?:if\b|else\b|end\b)).)*?)(?:\{\{-?\s*else\s*-?\}\}((?:(?!\{\{-?\s*(?:if\b|else\b|end\b)).)*?))?\{\{-?\s*end\s*-?\}\}/gs;
+    /([ \t\r\n]*)\{\{(-)?\s*if\s+([^}]+?)\s*(-)?\}\}((?:(?!\{\{-?\s*(?:if\b|else\b|end\b)).)*?)(?:\{\{(-)?\s*else\s*(-)?\}\}((?:(?!\{\{-?\s*(?:if\b|else\b|end\b)).)*?))?\{\{(-)?\s*end\s*(-)?\}\}([ \t\r\n]*)/gs;
   for (let pass = 0; pass < 8; pass++) {
     const next = rendered.replace(
       innerIfPattern,
-      (_full, _cond: string, _thenBranch: string, elseBranch?: string) => elseBranch ?? "",
+      (
+        _full,
+        leadWs: string,
+        ifTrimLeft?: string,
+        _cond?: string,
+        _ifTrimRight?: string,
+        _thenBranch?: string,
+        _elseTrimLeft?: string,
+        elseTrimRight?: string,
+        elseBranch?: string,
+        endTrimLeft?: string,
+        endTrimRight?: string,
+        trailWs?: string,
+      ) => {
+        let body = elseBranch ?? "";
+        if (elseBranch !== undefined) {
+          if (elseTrimRight) body = body.replace(/^[ \t\r\n]+/, "");
+          if (endTrimLeft) body = body.replace(/[ \t\r\n]+$/, "");
+        }
+        return `${ifTrimLeft ? "" : leadWs}${body}${endTrimRight ? "" : (trailWs ?? "")}`;
+      },
     );
     if (next === rendered) break;
     rendered = next;
   }
+
   if (/\{\{|\}\}/.test(rendered)) return undefined;
-  const normalized = rendered
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .join("\n");
-  return normalized.includes("You are Antigravity") ? normalized : undefined;
+  return rendered.includes("You are Antigravity") ? rendered : undefined;
 }
 
 function extractSystemIdentity(roStr: string): string | undefined {
   const startMarker = "LINT.IfChange(antigravity_identity)";
   const startIdx = roStr.indexOf(startMarker);
   if (startIdx !== -1) {
-    const afterStart = roStr.slice(startIdx + startMarker.length, startIdx + 4096);
-    const bodyStart = afterStart.indexOf("}}");
-    const endMarkerIdx = afterStart.indexOf("ThenChange(");
-    const slice = afterStart.slice(
-      bodyStart !== -1 && bodyStart < 32 ? bodyStart + 2 : 0,
-      endMarkerIdx !== -1 ? Math.max(0, endMarkerIdx - 12) : afterStart.length,
-    );
+    // Capture from the opening `{{` of the IfChange comment through the closing `}}` of ThenChange.
+    const openCommentIdx = roStr.lastIndexOf("{{", startIdx);
+    const sliceStart =
+      openCommentIdx !== -1 && startIdx - openCommentIdx <= 24 ? openCommentIdx : startIdx;
+    const window = roStr.slice(sliceStart, sliceStart + 4096);
+    const endMarkerIdx = window.indexOf("ThenChange(");
+    let slice = window;
+    if (endMarkerIdx !== -1) {
+      const closeCommentIdx = window.indexOf("}}", endMarkerIdx);
+      slice =
+        closeCommentIdx !== -1
+          ? window.slice(0, closeCommentIdx + 2)
+          : window.slice(0, endMarkerIdx);
+    }
     const resolved = renderIdentityTemplate(slice);
     if (resolved) return resolved;
   }
@@ -637,11 +672,14 @@ function extractSystemIdentity(roStr: string): string | undefined {
     /You are Antigravity,\s*a powerful agentic AI[\s\S]{40,600}?<USER_REQUEST>\s*tags\./,
   )?.[0];
   if (!fallbackMatch || /\{\{|\}\}/.test(fallbackMatch)) return undefined;
-  return fallbackMatch
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .join("\n");
+  return fallbackMatch;
+}
+
+function extractEphemeralHeader(roStr: string): string | undefined {
+  const match = roStr.match(
+    /The following is an <EPHEMERAL_MESSAGE>[ -~\t]{20,400}?act accordingly\./,
+  )?.[0];
+  return match?.trim() || undefined;
 }
 
 /** Run heuristic extraction over parsed ELF64 sections. */
@@ -654,6 +692,7 @@ export function analyzeAntigravityBinary(
   const version = extractBinaryVersion(elfSections.sections, roStr, options?.manifestVersion);
   const userAgent = extractUserAgent(version, cl, roStr);
   const systemIdentity = extractSystemIdentity(roStr);
+  const ephemeralHeader = extractEphemeralHeader(roStr);
   const { defaultEndpoint, fallbackEndpoints, allEndpoints } = extractEndpoints(roStr);
   const { runtimeModelIds, discoveredModels, modelEnums } = extractModelsHeuristic(
     elfSections.sections,
@@ -667,6 +706,7 @@ export function analyzeAntigravityBinary(
     goVersion,
     userAgent,
     ...(systemIdentity ? { systemIdentity } : {}),
+    ...(ephemeralHeader ? { ephemeralHeader } : {}),
     defaultEndpoint,
     fallbackEndpoints,
     allEndpoints,
