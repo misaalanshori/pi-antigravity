@@ -294,12 +294,15 @@ function extractEndpoints(roStr: string): {
   allEndpoints: string[];
 } {
   const rawMatches =
-    roStr.match(/https:\/\/[a-z0-9.-]*(?:cloudcode-pa|aicode)[a-z0-9.-]*\.googleapis\.com/gi) ?? [];
+    roStr.match(
+      /https:\/\/[a-z0-9.-]*?(?:cloudcode-pa|businessaicode|aicode)[a-z0-9.-]*?\.googleapis\.com/gi,
+    ) ?? [];
   const unique: string[] = [];
   const seen = new Set<string>();
   for (const raw of rawMatches) {
     try {
-      const safe = assertSafeApiBaseUrl(raw.toLowerCase());
+      const normalized = raw.toLowerCase().replace(/\.googleapis\.com[\s\S]*$/, ".googleapis.com");
+      const safe = assertSafeApiBaseUrl(normalized);
       if (!seen.has(safe)) {
         seen.add(safe);
         unique.push(safe);

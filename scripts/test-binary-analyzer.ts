@@ -309,7 +309,7 @@ curl -fsSL https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6
       "https://daily-cloudcode-pa.googleapis.com",
       "https://daily-cloudcode-pa.sandbox.googleapis.com",
       "https://cloudcode-pa.googleapis.com",
-      "https://aicode.googleapis.com",
+      "https://aicode.googleapis.combusinessaicode.googleapis.com",
     ],
     runtimeIds: [
       "gemini-4-carbon-high",
@@ -352,6 +352,12 @@ curl -fsSL https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6
   assert.equal(
     directAnalysis.defaultEndpoint,
     "https://daily-cloudcode-pa.googleapis.com",
+  );
+  assert.ok(
+    directAnalysis.allEndpoints.includes("https://aicode.googleapis.com"),
+  );
+  assert.ok(
+    !directAnalysis.allEndpoints.some((u) => u.includes("combusiness")),
   );
   assert.equal(
     directAnalysis.discoveredModels["claude-opus-5-5-max"]?.displayName,
