@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Api, Context, Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import {
   analyzeAntigravityBinary,
-  analyzeAntigravityBinaryFile,
   applyBinaryAnalysis,
   hydratePersistedBinaryState,
   resetBinaryUpdaterStateForTests,
   savePersistedBinaryState,
 } from "../src/binary/index.js";
 import {
-  DEFAULT_EPHEMERAL_HEADER,
-  DEFAULT_SYSTEM_IDENTITY,
   defaultEphemeralHeader,
   defaultSystemIdentity,
   toEnterpriseGenerateBody,
@@ -346,22 +343,6 @@ try {
     parts: [{ text: "Be concise." }],
   });
   assert.deepEqual(normalReq.request.contents, [{ role: "user", parts: [{ text: "hello" }] }]);
-
-  // 6. Real local binary check (if ./re/antigravity is present) ----------------
-  const localBinaryPath = join(process.cwd(), "re", "antigravity");
-  if (existsSync(localBinaryPath)) {
-    const live = analyzeAntigravityBinaryFile(localBinaryPath);
-    assert.equal(
-      live.systemIdentity,
-      DEFAULT_SYSTEM_IDENTITY,
-      "real binary identity matches DEFAULT_SYSTEM_IDENTITY byte-for-byte",
-    );
-    assert.equal(
-      live.ephemeralHeader,
-      DEFAULT_EPHEMERAL_HEADER,
-      "real binary ephemeral header matches DEFAULT_EPHEMERAL_HEADER byte-for-byte",
-    );
-  }
 
   console.log("invisible mode: settings, toggle command, binary cloning, and wire protocol passed");
 } finally {

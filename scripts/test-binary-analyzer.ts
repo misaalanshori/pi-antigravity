@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import {
   analyzeAntigravityBinary,
-  analyzeAntigravityBinaryFile,
   assertSafeBinaryDownloadUrl,
   getActiveBinaryState,
   hydratePersistedBinaryState,
@@ -498,22 +497,49 @@ curl -fsSL https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6
       process.env.ANTIGRAVITY_USER_AGENT = oldUserAgent;
   }
 
-  // 4. Optional real-binary validation when ./re/antigravity is present locally
-  if (existsSync("./re/antigravity")) {
-    const liveRe = analyzeAntigravityBinaryFile("./re/antigravity");
-    assert.equal(liveRe.version, "1.5.9");
-    assert.equal(liveRe.cl, "1012564305");
-    assert.equal(liveRe.runtimeModelIds.length, 34);
-    assert.equal(
-      liveRe.discoveredModels["claude-opus-5-5-max"]?.displayName,
-      "Claude Opus 5.5 (Max)",
+  // 4. Optional live real-binary heuristic validation (--live or ANTIGRAVITY_TEST_LIVE_BINARY=1).
+  // Fetches the latest official Linux CLI binary directly instead of reading any local gitignored path.
+  const runLive =
+    process.argv.includes("--live") || process.env.ANTIGRAVITY_TEST_LIVE_BINARY === "1";
+  if (runLive) {
+    const { analysis } = await refreshFromRemoteBinary({
+      persist: false,
+      apply: false,
+    });
+    assert.match(analysis.version, /^\d+\.\d+\.\d+$/, "semver version extracted");
+    assert.match(analysis.cl ?? "", /^\d{6,}$/, "numeric build CL extracted");
+    assert.ok(
+      analysis.userAgent.startsWith(`antigravity/cli/${analysis.version} (`) &&
+        analysis.userAgent.includes("auth_method=consumer"),
+      `valid User-Agent extracted: ${analysis.userAgent}`,
+    );
+    assert.match(
+      analysis.defaultEndpoint,
+      /^https:\/\/[a-z0-9.-]+\.googleapis\.com$/,
+      "valid default googleapis endpoint",
     );
     assert.ok(
-      liveRe.systemIdentity?.includes(
-        "You are Antigravity, a powerful agentic AI coding assistant",
-      ),
+      analysis.runtimeModelIds.length >= 10,
+      `expected >= 10 runtime models, got ${analysis.runtimeModelIds.length}`,
     );
-    console.log("local ./re/antigravity live heuristic checks passed");
+    assert.ok(
+      analysis.catalog.models.length >= 5,
+      `expected >= 5 grouped public models, got ${analysis.catalog.models.length}`,
+    );
+    assert.ok(
+      analysis.systemIdentity?.includes("You are Antigravity") &&
+        analysis.systemIdentity.includes("<USER_REQUEST>") &&
+        !/\{\{|\}\}/.test(analysis.systemIdentity),
+      "rendered systemIdentity extracted without unrendered template tokens",
+    );
+    assert.ok(
+      analysis.ephemeralHeader?.includes("<EPHEMERAL_MESSAGE>") &&
+        analysis.ephemeralHeader.includes("act accordingly."),
+      "ephemeralHeader extracted from live binary",
+    );
+    console.log(
+      `live remote binary (${analysis.version}, cl=${analysis.cl}) heuristic checks passed`,
+    );
   }
 }
 
