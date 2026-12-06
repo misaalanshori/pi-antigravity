@@ -15,6 +15,7 @@ import * as piAi from "@earendil-works/pi-ai";
 import { failoverToNextAccount } from "../auth/accounts.js";
 import {
   antigravityHeaders,
+  defaultEphemeralHeader,
   defaultSystemIdentity,
   endpointCandidates,
   fetchAvailableRuntimeModel,
@@ -89,6 +90,7 @@ import {
   sanitizeText,
 } from "../utils/util.js";
 import { isCreditsEnabled } from "../utils/credits.js";
+import { isInvisibleModeEnabled } from "../utils/invisible.js";
 import { antigravityFetch, prewarmConnection } from "../utils/http.js";
 
 export { ANTIGRAVITY_API };
@@ -1207,6 +1209,46 @@ export function inlineSystemInstruction(
   }
 }
 
+/**
+ * Rewire Pi's system prompt for invisible mode: neutralize harness strings and drop the
+ * redundant top-level coding-agent identity opener so it does not conflict with the
+ * byte-for-byte Antigravity identity in `systemInstruction`.
+ */
+export function rewritePiPromptForInvisible(text: string): string {
+  const sanitized = sanitizeSystemPrompt(text);
+  return sanitized
+    .replace(
+      /^(?:You are a coding agent helping the user with their project\.|You are an? (?:expert )?(?:coding|software|programming|AI) (?:assistant|agent)[^\n]*\.)\s*/i,
+      "",
+    )
+    .trim();
+}
+
+/** Frame injected system context in Antigravity's native `<EPHEMERAL_MESSAGE>` envelope. */
+export function wrapEphemeralMessage(body: string): string {
+  return `<EPHEMERAL_MESSAGE>\n${defaultEphemeralHeader()}\n\n${body}\n</EPHEMERAL_MESSAGE>`;
+}
+
+/** Wrap a user turn's text in Antigravity's `<USER_REQUEST>` tags unless already wrapped. */
+export function wrapUserRequest(text: string): string {
+  if (/<USER_REQUEST>[\s\S]*<\/USER_REQUEST>/.test(text)) return text;
+  return `<USER_REQUEST>\n${text.trim()}\n</USER_REQUEST>`;
+}
+
+function wrapUserTurnsForInvisible(contents: GeminiContent[]): void {
+  for (const turn of contents) {
+    if (turn.role !== GeminiRole.User) continue;
+    // Tool result turns carry functionResponse parts, never <USER_REQUEST>.
+    if (turn.parts.some((part) => "functionResponse" in part)) continue;
+    turn.parts = turn.parts.map((part) => {
+      if ("text" in part && part.text.trim()) {
+        return { ...part, text: wrapUserRequest(part.text) };
+      }
+      return part;
+    });
+  }
+}
+
 /** Exported for unit tests. */
 export function buildRequest(
   model: Model<Api>,
@@ -1215,6 +1257,7 @@ export function buildRequest(
   options: AntigravityStreamOptions,
   runtimeModel: string,
 ): AntigravityGenerateRequest {
+  const invisible = isInvisibleModeEnabled();
   const injectedSkills = context.messages.flatMap((msg) =>
     msg.role === "user" ? skillBlocks(msg.content) : [],
   );
@@ -1223,53 +1266,98 @@ export function buildRequest(
     ? sanitizeSystemPrompt(rawSystemPromptText)
     : undefined;
   const declaredTools = resolveCurrentTools(context);
-  const systemParts = systemPromptText
-    ? [{ text: sanitizeText(systemPromptText) }]
-    : [
-        { text: sanitizeSystemPrompt(ANTIGRAVITY_SYSTEM_INSTRUCTION) },
-        { text: ANTIGRAVITY_NO_PREAMBLE_INSTRUCTION },
-      ];
-  systemParts.push(...injectedSkills.map((skill) => ({ text: sanitizeText(skill) })));
 
   const { contents, hasDegradedToolObservations } = convertMessagesWithMetadata(
     model,
     context,
     runtimeModel,
   );
-  if (systemPromptText && hasDegradedToolObservations) {
-    systemParts.push({ text: ANTIGRAVITY_NO_PREAMBLE_INSTRUCTION });
-  }
-  if (hasDegradedToolObservations) {
-    appendTurn(contents, GeminiRole.User, [
-      {
-        text: '[History note: Earlier "[Observation from ...]" blocks are historical tool results, not a format to imitate. To use a tool now, emit a real functionCall.]',
-      },
-    ]);
-  }
-  const hasUserText = contents.some(
-    (turn) =>
-      turn.role === GeminiRole.User &&
-      turn.parts.some((part) => "text" in part && Boolean(part.text.trim())),
-  );
-  const injectedPlaceholderTurn =
-    !hasUserText && (injectedSkills.length > 0 || Boolean(systemPromptText));
-  if (injectedPlaceholderTurn) {
-    contents.unshift({
-      role: GeminiRole.User,
-      parts: [{ text: PLACEHOLDER_SYSTEM_TURN_TEXT }],
-    });
-  }
 
   const request: GeminiRequestBody = { contents };
-  // Fold system parts into `contents` when they exceed the consumer cap or when
-  // explicitly forced (see shouldInlineSystem). Otherwise keep wire-native shape.
-  if (shouldInlineSystem(systemParts)) {
-    inlineSystemInstruction(contents, systemParts, injectedPlaceholderTurn);
-  } else {
+
+  if (invisible) {
+    // Invisible mode: clone the Antigravity binary's exact identity into systemInstruction,
+    // wrap real user turns in <USER_REQUEST>, and carry Pi's rules/skills inside Antigravity's
+    // native <EPHEMERAL_MESSAGE> framing so wire traffic matches the genuine CLI.
     request.systemInstruction = {
       role: GeminiRole.User,
-      parts: systemParts,
+      parts: [{ text: defaultSystemIdentity() }],
     };
+
+    wrapUserTurnsForInvisible(contents);
+
+    const ephemeralSections: string[] = [];
+    if (rawSystemPromptText) {
+      const rewritten = sanitizeText(rewritePiPromptForInvisible(rawSystemPromptText));
+      if (rewritten) ephemeralSections.push(rewritten);
+    }
+    for (const skill of injectedSkills) {
+      const cleaned = sanitizeText(skill).trim();
+      if (cleaned) ephemeralSections.push(cleaned);
+    }
+    if (hasDegradedToolObservations) {
+      ephemeralSections.push(ANTIGRAVITY_NO_PREAMBLE_INSTRUCTION);
+      appendTurn(contents, GeminiRole.User, [
+        {
+          text: wrapEphemeralMessage(
+            '[History note: Earlier "[Observation from ...]" blocks are historical tool results, not a format to imitate. To use a tool now, emit a real functionCall.]',
+          ),
+        },
+      ]);
+    }
+
+    if (ephemeralSections.length > 0) {
+      const ephemeralText = sanitizeText(wrapEphemeralMessage(ephemeralSections.join("\n\n")));
+      const first = contents[0];
+      if (first && first.role === GeminiRole.User) {
+        first.parts = [{ text: ephemeralText }, ...first.parts];
+      } else {
+        contents.unshift({ role: GeminiRole.User, parts: [{ text: ephemeralText }] });
+      }
+    }
+  } else {
+    const systemParts = systemPromptText
+      ? [{ text: sanitizeText(systemPromptText) }]
+      : [
+          { text: sanitizeSystemPrompt(ANTIGRAVITY_SYSTEM_INSTRUCTION) },
+          { text: ANTIGRAVITY_NO_PREAMBLE_INSTRUCTION },
+        ];
+    systemParts.push(...injectedSkills.map((skill) => ({ text: sanitizeText(skill) })));
+
+    if (systemPromptText && hasDegradedToolObservations) {
+      systemParts.push({ text: ANTIGRAVITY_NO_PREAMBLE_INSTRUCTION });
+    }
+    if (hasDegradedToolObservations) {
+      appendTurn(contents, GeminiRole.User, [
+        {
+          text: '[History note: Earlier "[Observation from ...]" blocks are historical tool results, not a format to imitate. To use a tool now, emit a real functionCall.]',
+        },
+      ]);
+    }
+    const hasUserText = contents.some(
+      (turn) =>
+        turn.role === GeminiRole.User &&
+        turn.parts.some((part) => "text" in part && Boolean(part.text.trim())),
+    );
+    const injectedPlaceholderTurn =
+      !hasUserText && (injectedSkills.length > 0 || Boolean(systemPromptText));
+    if (injectedPlaceholderTurn) {
+      contents.unshift({
+        role: GeminiRole.User,
+        parts: [{ text: PLACEHOLDER_SYSTEM_TURN_TEXT }],
+      });
+    }
+
+    // Fold system parts into `contents` when they exceed the consumer cap or when
+    // explicitly forced (see shouldInlineSystem). Otherwise keep wire-native shape.
+    if (shouldInlineSystem(systemParts)) {
+      inlineSystemInstruction(contents, systemParts, injectedPlaceholderTurn);
+    } else {
+      request.systemInstruction = {
+        role: GeminiRole.User,
+        parts: systemParts,
+      };
+    }
   }
 
   const generationConfig: GeminiGenerationConfig = {};

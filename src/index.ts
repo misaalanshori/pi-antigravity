@@ -54,8 +54,11 @@ import {
 } from "./usage/index.js";
 import {
   getCreditsStatus,
+  getInvisibleStatus,
   isCreditsEnabled,
+  isInvisibleModeEnabled,
   setCreditsEnabled,
+  setInvisibleModeEnabled,
   redactSecrets,
   maskEmail,
 } from "./utils/index.js";
@@ -342,6 +345,73 @@ export default function (pi: ExtensionAPI): void {
     },
   });
 
+  pi.registerCommand("antigravity.invisible", {
+    description:
+      "Toggle Antigravity invisible mode (/antigravity.invisible [on|off|status]) to mirror the official CLI wire protocol",
+    handler: async (args, ctx) => {
+      const mode = args.trim().toLowerCase();
+      try {
+        const formatStatus = (status = getInvisibleStatus()): string => {
+          const binaryState = getActiveBinaryState();
+          const lines = [
+            `Antigravity invisible mode: ${status.enabled ? "ENABLED" : "DISABLED"}`,
+            `Source: ${status.detail}`,
+            `Binary identity: ${
+              binaryState?.systemIdentity
+                ? `cloned from binary (${binaryState.version}${binaryState.cl ? `, cl=${binaryState.cl}` : ""})`
+                : "built-in fallback (run /antigravity.refresh-binary to clone from the latest CLI binary)"
+            }`,
+          ];
+          if (status.enabled) {
+            lines.push(
+              "Wire behavior: systemInstruction uses the exact Antigravity binary identity; Pi prompt & skills are framed in <EPHEMERAL_MESSAGE>; user turns are wrapped in <USER_REQUEST>.",
+            );
+          } else {
+            lines.push(
+              "Wire behavior: standard best-effort mimicry (prompt sanitization, auto-folding, and 429 identity fallback).",
+            );
+          }
+          if (status.source === "env") {
+            lines.push(
+              "Note: ANTIGRAVITY_INVISIBLE is set in the environment and takes precedence over saved Pi settings.",
+            );
+          }
+          return lines.join("\n");
+        };
+
+        if (mode === "status") {
+          emitCommandOutput(ctx, formatStatus(), "info");
+          return;
+        }
+        if (mode === "on" || mode === "enable" || mode === "true" || mode === "1") {
+          setInvisibleModeEnabled(true);
+          emitCommandOutput(ctx, formatStatus(), "info");
+          return;
+        }
+        if (mode === "off" || mode === "disable" || mode === "false" || mode === "0") {
+          setInvisibleModeEnabled(false);
+          emitCommandOutput(ctx, formatStatus(), "info");
+          return;
+        }
+        if (mode === "") {
+          const next = !isInvisibleModeEnabled();
+          setInvisibleModeEnabled(next);
+          emitCommandOutput(ctx, formatStatus(), "info");
+          return;
+        }
+
+        emitCommandOutput(
+          ctx,
+          "Usage: /antigravity.invisible [on|off|status] (no arguments toggles current state)",
+          "warning",
+        );
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        emitCommandOutput(ctx, `Failed to update invisible mode: ${msg}`, "error");
+      }
+    },
+  });
+
   pi.registerCommand("antigravity.refresh", {
     description: "Force refresh Antigravity dynamic model catalog",
     handler: async (_args, ctx) => {
@@ -430,6 +500,7 @@ export default function (pi: ExtensionAPI): void {
         const lines = [
           `Antigravity binary refreshed (${state.version}${state.cl ? `, cl=${state.cl}` : ""})`,
           `userAgent=${state.userAgent}`,
+          `systemIdentity=${state.systemIdentity ? "cloned-from-binary" : "built-in-fallback"}`,
           `defaultEndpoint=${state.defaultEndpoint}`,
           `binaryRuntimeModels=${state.runtimeModelIds.length}`,
           `activePublicModels=${catalog.models.length} (${catalog.models.map((m) => m.id).join(", ")})`,
@@ -457,6 +528,8 @@ export default function (pi: ExtensionAPI): void {
         `provider=${PROVIDER_ID}`,
         `userAgent=${defaultUserAgent()}`,
         `binaryState=${binaryState ? `${binaryState.version} (cl=${binaryState.cl || "unknown"})` : "built-in"}`,
+        `invisibleMode=${isInvisibleModeEnabled() ? "enabled" : "disabled"} (${getInvisibleStatus().source})`,
+        `systemIdentitySource=${binaryState?.systemIdentity ? `binary (${binaryState.version})` : "built-in"}`,
         `lastResolvedRuntimeModel=${d.resolvedRuntimeModel || "none"}`,
         `availableModels=${d.availableModels || "none"}`,
         `matchedModel=${d.matchedModelDebug || "none"}`,
@@ -473,7 +546,7 @@ export default function (pi: ExtensionAPI): void {
         `lastError=${d.error ? redactSecrets(d.error) : "none"}`,
         "transport=native-streamSimple",
         "runtimeCli=not-used",
-        "commands=/antigravity.usage /antigravity.models /antigravity.accounts /antigravity.credits /antigravity.refresh /antigravity.refresh-binary /antigravity.doctor /antigravity.image /antigravity.search /antigravity.fetch",
+        "commands=/antigravity.usage /antigravity.models /antigravity.accounts /antigravity.credits /antigravity.invisible /antigravity.refresh /antigravity.refresh-binary /antigravity.doctor /antigravity.image /antigravity.search /antigravity.fetch",
       ];
       emitCommandOutput(ctx, `Antigravity doctor\n${lines.join("\n")}`);
     },
