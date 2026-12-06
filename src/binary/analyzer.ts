@@ -273,7 +273,7 @@ function extractBinaryVersion(
     changelogVersions.sort((a, b) => compareVersions(b, a));
     return changelogVersions[0];
   }
-  return "1.5.9";
+  return "1.5.25";
 }
 
 function extractUserAgent(version: string, cl: string | undefined, roStr: string): string {

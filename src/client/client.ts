@@ -127,9 +127,9 @@ export function endpointCandidates(): string[] {
 }
 
 // Catalog visibility is gated on this version. 1.2.4 hides Gemini 4 Argon.
-// 1.5.9 matches the current official agy CLI release (cl=1012564305).
+// 1.5.25 matches the current official agy CLI release (cl=1012564305).
 const DEFAULT_USER_AGENT =
-  "antigravity/cli/1.5.9 (aidev_client; os_type=linux; arch=amd64; cl=1012564305; auth_method=consumer)";
+  "antigravity/cli/1.5.25 (aidev_client; os_type=linux; arch=amd64; cl=1012564305; auth_method=consumer)";
 
 /** Default User-Agent matching pure Antigravity CLI wire fingerprint (with runtime binary override). */
 export function defaultUserAgent(): string {
