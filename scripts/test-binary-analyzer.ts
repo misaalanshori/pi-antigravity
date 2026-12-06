@@ -448,7 +448,6 @@ curl -fsSL https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6
     );
     assert.deepEqual(endpointCandidates(), [
       "https://daily-cloudcode-pa.googleapis.com",
-      "https://daily-cloudcode-pa.sandbox.googleapis.com",
       "https://cloudcode-pa.googleapis.com",
     ]);
     assert.ok(existsSync(refreshed.statePath));

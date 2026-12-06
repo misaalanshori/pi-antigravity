@@ -12,7 +12,8 @@ Using [OpenCode](https://opencode.ai) instead of Pi? Install the companion plugi
 
 Want to equip Pi with MCP, web access, subagents, and todos? Install [`pi-essentials`](https://github.com/Rahularya01/pi-essentials) (currently in beta), an all-in-one companion extension designed for Pi.
 
-> **Unofficial integration.** This project is not affiliated with or endorsed by Google. Use it only with an account and services you are authorized to access, and review its source before granting OAuth permissions.
+> [!WARNING]
+> **Unofficial integration & Terms of Service risk.** This project is not affiliated with or endorsed by Google. Section 6 of the Google Antigravity Additional Terms of Service prohibits using third-party software, tools, or harnesses to access consumer Antigravity OAuth endpoints, and Google has suspended or disabled consumer accounts for doing so (see [#154](https://github.com/Rahularya01/pi-antigravity/issues/154)). Use this extension at your own risk only with accounts and services you are authorized to access, review the source before granting OAuth permissions, and consider the official `agy` CLI or a licensed Gemini Enterprise setup if account compliance is required.
 
 ## Contents
 
@@ -53,6 +54,8 @@ On Oh My Pi, install the same package with `omp plugin install npm:pi-antigravit
 Restart Pi (or run `/reload`) after installation. To update the npm package later, use `pi update npm:pi-antigravity`.
 
 ## Quick start
+
+**Using a consumer Google account?** Google prohibits third-party access to consumer Antigravity under its Additional Terms of Service. Use the official `agy` CLI for consumer Antigravity.
 
 1. Start Pi and run `/login antigravity`.
 2. Complete Google sign-in in your browser.
@@ -174,13 +177,15 @@ The native API returns in-memory image/text blocks and does not save files. Inpu
 
 ## Models and routing
 
+Pi accepts text and image attachments for Gemini models through this provider. There is no built-in video attachment or `read_video` tool; for a local clip, extract representative frames and attach them as images. Extensions using Pi's `before_provider_request` hook can add `inlineData` video parts directly to the outgoing Gemini payload (`request.contents` for Cloud Code Assist, `contents` for Gemini Enterprise). The transport passes those parts through unchanged. Video acceptance by the upstream Antigravity endpoint has not been verified.
+
 After you sign in, the provider refreshes its catalog from Antigravity (`fetchAvailableModels`) and groups runtime thinking variants into public Pi model IDs. Newly enabled models — for example Gemini 4 Argon or Gemini 4 Hydrogen — become selectable after that refresh without waiting for an extension release. A last-known-good cache is kept for offline/cold start; the static table below is only the conservative fallback and a routing reference.
 
 Gemini 4 Argon is advertised only when the client version is current and the account is entitled. After upgrading, run `/antigravity.refresh` (or start any session; print mode refreshes before the prompt) and select `antigravity/gemini-4-argon`. Updating the client version does not grant entitlement. Headless `pi -p` resolves `--model` before extensions run, so the first invocation after an upgrade can still print `Using custom model id`; the request is routed from the refreshed catalog, and the next invocation reads the persisted list.
 
 Long sessions that switch providers are the highest-risk setup for tool-observation mimicry on Gemini 3.x. Foreign tool calls are flattened into `[Observation from ...]` text, and a model can imitate those logs instead of making a real tool call. Finish a task on one provider before switching.
 
-A tier that answers with a generic resource-exhausted error is retried on the other Antigravity endpoints and then on a sibling tier of the same generation (`-low` can move to `-high` or `-medium`). A hard quota message that includes a reset time does not do this.
+A tier that answers with a generic resource-exhausted error is retried on the other Antigravity endpoints and then on a sibling tier of the same generation (`-low` can move to `-high` or `-medium`). The live fallback `(runtimeModel, endpoint)` is cached per account for 10 minutes so later turns skip dead-tier hops and keep prompt cache warm. A hard quota message that includes a reset time does not do this. When every endpoint and tier answers with a load-shaped refusal — generic `429 RESOURCE_EXHAUSTED`, or `503 No capacity available` — the whole set is retried on an abort-aware backoff ladder (3 s, 8 s, 15 s, 25 s by default) before the turn fails. `ANTIGRAVITY_CAPACITY_BACKOFF_MS` and `ANTIGRAVITY_CAPACITY_ATTEMPTS` resize that ladder.
 
 A successful refresh replaces the catalog with advertised models and routes, removing entries absent from all responding endpoints. Live capabilities and token limits override static defaults; grouped variants use the smallest advertised limits. Known thinking variants such as `gemini-4-hydrogen-low` / `-medium` / `-high` / `-xhigh` become one public model. Unfamiliar suffixes and opaque IDs stay usable as exact runtime IDs when they pass the catalog filters.
 
@@ -240,8 +245,12 @@ All primary environment variables start with `ANTIGRAVITY_`. The legacy `NOAGY_`
 | `ANTIGRAVITY_CATALOG_REFRESH_INTERVAL_MS` | Override catalog refresh TTL in ms. Defaults to 4 hours (`14400000`). Set to `0` to always refresh. |
 | `ANTIGRAVITY_CLIENT_ID` | Use a custom Google OAuth client ID. |
 | `ANTIGRAVITY_CLIENT_SECRET` | Use a custom Google OAuth client secret. Keep it out of source control and shell history. |
+| `ANTIGRAVITY_PROXY` | Route OAuth and Antigravity API requests through an explicit `http://`, `https://`, or experimental `socks5://` proxy URL using a request-local npm Undici `ProxyAgent`. Unset preserves the default networking behavior. |
+| `ANTIGRAVITY_CAPACITY_BACKOFF_MS` | Comma-separated backoff steps in ms for load-shaped refusals (generic `429`, `503 No capacity available`); default `3000,8000,15000,25000`. Invalid entries are ignored. |
+| `ANTIGRAVITY_CAPACITY_ATTEMPTS` | Total attempts across the capacity ladder, `1`–`10`; defaults to the number of backoff steps plus one. |
 | `ANTIGRAVITY_NO_KEEPALIVE` | Set to `1` to skip the keep-alive connection pool. |
 | `ANTIGRAVITY_NO_PREWARM` | Set to `1` to skip the TLS pre-warm request made on the first Antigravity request. |
+| `ANTIGRAVITY_INLINE_SYSTEM` | `1` / `true` / `on` forces folding the system prompt into the first user turn; `0` / `false` / `off` keeps wire-native `systemInstruction`; unset folds automatically whenever the assembled system parts exceed 126 characters (also honors `ANTIGRAVITY_PROMPT_GUARD=off`). |
 | `ANTIGRAVITY_NO_EXTRA_TOOLS` | Set to `1` to stop registering the model-facing `google_search`, `read_url_content`, and `generate_image` tools. The `/antigravity.search`, `/antigravity.fetch`, and `/antigravity.image` commands stay available. |
 | `ANTIGRAVITY_USE_CREDITS` | Set to `1` (or `0`) to explicitly enable (or disable) automatic AI credit overages when standard quota is depleted. Defaults to inheriting `useG1Credits` from `~/.gemini/antigravity-cli/settings.json` only when that file sets the flag. Otherwise credit overages stay off. |
 | `ANTIGRAVITY_NO_SEARCH_TOOL` | Set to `1` to skip only the `google_search` tool, e.g. when another extension provides web search. |
@@ -254,11 +263,33 @@ All primary environment variables start with `ANTIGRAVITY_`. The legacy `NOAGY_`
 
 Environment variables still force a loaded tool off, including in scripts and headless runs. They cannot turn a resource back on after `pi config` disables it, because that file is not loaded. Either control is enough to hide the tool from the model. Run `/reload` after changing `pi config`.
 
-By default, the provider tries `https://daily-cloudcode-pa.googleapis.com`, then the sandbox host, then `https://cloudcode-pa.googleapis.com`. Prefer the built-in OAuth client unless you have a reason to use your own credentials.
+By default, the provider tries `https://daily-cloudcode-pa.googleapis.com` and then `https://cloudcode-pa.googleapis.com`. Prefer the built-in OAuth client unless you have a reason to use your own credentials.
+
+### Explicit proxy
+
+Set `ANTIGRAVITY_PROXY` to route OAuth exchanges and Antigravity Google API traffic through one provider-local proxy. This includes token refresh, model discovery, streaming, usage, search generation, and Google-side page retrieval. Browser sign-in uses the browser's own network settings. The provider proxy does not change the process-global dispatcher or rewrite `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY`.
+
+```sh
+# HTTP or HTTPS proxy
+export ANTIGRAVITY_PROXY="http://127.0.0.1:7890"
+
+# Alternatively, use a SOCKS5 proxy (experimental in Undici)
+export ANTIGRAVITY_PROXY="socks5://127.0.0.1:7890"
+```
+
+Search-source requests, such as grounding redirects and public page-title lookups, keep their original direct / standard-proxy behavior. Unset `ANTIGRAVITY_PROXY` to restore the default networking behavior for provider requests. The cached proxy agent is retired after active requests finish.
+
+### System prompt placement
+
+Requests normally send short system prompts in the wire-native `request.systemInstruction` field. Some consumer endpoints reject `systemInstruction` exceeding 126 characters (whether in one part or split across multiple parts) with a generic 429 `RESOURCE_EXHAUSTED`, regardless of wording, while accepting the same text inside `contents` at any length.
+
+All assembled system parts (including extracted Skill blocks) are measured together. Whenever the total exceeds 126 characters, `buildRequest()` automatically folds the system prompt into the first user turn and omits `systemInstruction`. Tool declarations, thinking config, and multi-turn conversion are unaffected.
+
+`ANTIGRAVITY_INLINE_SYSTEM` overrides the automatic decision: `1` (or `true` / `on`) forces folding even for short prompts, while `0` (or `false` / `off`, or `ANTIGRAVITY_PROMPT_GUARD=off`) keeps wire-native `systemInstruction` (with Pi / Pi-Bolt opener and `<docs>` phrase sanitization still applied).
 
 ### Latency
 
-Provider requests reuse a keep-alive connection pool when the runtime supports it, so consecutive turns do not repeat the DNS, TCP, and TLS handshake. When `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` is set, that pool is skipped so Pi's proxy-aware dispatcher is used instead. The connection is opened on the first Antigravity request rather than at Pi startup, so other extensions are not stalled by an unauthenticated handshake. For the lowest time-to-first-token, pick a fast runtime: `gemini-3.8-flash` with reasoning off routes to `gemini-3.8-flash-low` at thinking level `LOW`. Setting `ANTIGRAVITY_PROJECT_ID` also removes the project-discovery round-trip when credentials do not already carry a project ID.
+Provider requests reuse a keep-alive connection pool when the runtime supports it, so consecutive turns do not repeat the DNS, TCP, and TLS handshake. When `HTTP_PROXY`, `HTTPS_PROXY`, or `ALL_PROXY` is set, that pool is skipped so Pi's proxy-aware dispatcher is used instead. The connection is opened on the first Antigravity request rather than at Pi startup, so other extensions are not stalled by an unauthenticated handshake. When `ANTIGRAVITY_PROXY` is set, OAuth and provider API requests instead use npm Undici fetch with a request-local `ProxyAgent`; this explicit provider proxy takes precedence for those requests without mutating the standard proxy environment variables or the process-global dispatcher. For the lowest time-to-first-token, pick a fast runtime: `gemini-3.8-flash` with reasoning off routes to `gemini-3.8-flash-low` at thinking level `LOW`. Setting `ANTIGRAVITY_PROJECT_ID` also removes the project-discovery round-trip when credentials do not already carry a project ID.
 
 ## Troubleshooting
 

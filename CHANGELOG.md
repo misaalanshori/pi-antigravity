@@ -7,7 +7,7 @@ All notable changes to this project are documented in this file.
 ### Added
 
 - **Max thinking tier:** Added `ThinkingEffort.Max` (`"max"`) and `-max` / `(Max)` discovery grouping, fallback routing, and `thinkingConfig` budget handling for models like Claude 5.5 Max.
-- **Claude 5.5 & Gemini 4 Argon/Carbon catalog parity:** Added `128000` max output token defaults and heuristics for Claude 5.5 (`claude-opus-5-5*`, `claude-sonnet-5-5*`), `65536` / `262144` limits for Gemini 4 Argon / Carbon, `MODEL_PLACEHOLDER_M400`–`M405` / `M417`–`M419` / `M670` enums, and `carbon` extra allowlist matching in `isExtraAllowedModelId` (preserving disabled exclusion).
+- **Claude 5.5 & Gemini 4 Carbon fork parity:** Added `128000` max output token defaults (`-max`), `262144` limits for Gemini 4 Carbon, `MODEL_PLACEHOLDER_M670` enum mapping, and `carbon` extra allowlist matching in `isExtraAllowedModelId` (preserving disabled exclusion).
 - **Runtime CLI heuristic self-updater (`/antigravity.refresh-binary`) & `yarn analyze:binary`:** Added pure Node.js ELF64/Go heuristic binary analysis and SHA-512 verified archive extraction (`src/binary/`). `/antigravity.refresh-binary` fetches the live CLI binary from `antigravity.google/cli/install.sh`, extracts User-Agent, endpoints, and model catalog, and persists state to `~/.pi/agent/antigravity-binary-state.json` without affecting `/antigravity.refresh`.
 
 ### Changed
@@ -16,8 +16,41 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
-- **Pi 1.5.x & heuristic system prompt 429 guard:** Extended `sanitizeSystemPrompt` with exact and generalized structural heuristics (third-party harness identities and imperative 3-verb capability sentences), extracted `identity.tmpl` (`antigravity_identity`) during binary analysis, and added automatic 429 `RESOURCE_EXHAUSTED` fallback recovery that promotes `defaultSystemIdentity()` into `systemInstruction` and preserves custom instructions inside `<context>` on the first user turn.
+- **Pi 1.5.x & heuristic system prompt 429 guard:** Extended `sanitizeSystemPrompt` with generalized structural heuristics (third-party harness identities and imperative 3-verb capability sentences) on top of upstream's `NEUTRAL_OPENER`, Pi-Bolt, and auto-fold system prompt handling; extracted `identity.tmpl` (`antigravity_identity`) during binary analysis; and added automatic 429 `RESOURCE_EXHAUSTED` fallback recovery that promotes `defaultSystemIdentity()` into `systemInstruction` and preserves custom instructions inside `<context>` on the first user turn.
 - **Long generations:** Stream header and mid-body deadlines honor Pi's HTTP idle timeout (`opts.timeoutMs`, five minutes by default in Pi) with a ten-minute fallback outside Pi, overriding the fixed 180s/300s defaults. `ANTIGRAVITY_STREAM_HEADER_TIMEOUT_MS` and `ANTIGRAVITY_STREAM_STALL_TIMEOUT_MS` remain explicit overrides (fork enhancement on top of #98).
+
+## [0.16.0] - 2026-11-27
+
+### Added
+
+- **Provider proxy:** Set `ANTIGRAVITY_PROXY` to route OAuth exchanges and Antigravity API calls through a dedicated proxy (#167).
+
+### Changed
+
+- **Model display names:** Removed the redundant ` (Antigravity)` suffix from static, discovered, cached, and native image models. Model IDs are unchanged (#165).
+
+### Fixed
+
+- **Google account suspensions:** Stop stream endpoint fallback on a Terms of Service refusal and show appeal guidance (#154).
+
+## [0.15.0] - 2026-11-21
+
+### Added
+
+- **New Antigravity model cold-start & metadata support:** Resolve grouped public model IDs (such as `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen`, `claude-opus-5-5`, and `claude-sonnet-5-5`) to their effort-matched runtime tier during cold-start dynamic lookup before catalog discovery hydrates, allow `gemini-4-neon` beyond `agentModelSorts`, and add output token limits and `model_enum` entries for Gemini 4 Neon/Argon and Claude 5.5.
+- **Automatic system prompt folding over consumer cap:** Consumer endpoints that reject `systemInstruction` exceeding 126 characters with a generic 429 `RESOURCE_EXHAUSTED` now work out of the box — assembled system parts (including Skill blocks) exceeding 126 total characters are folded into the first user turn and `systemInstruction` is omitted. `ANTIGRAVITY_INLINE_SYSTEM=1|true|on` forces folding, `0|false|off` (or `ANTIGRAVITY_PROMPT_GUARD=off`) keeps wire-native `systemInstruction`, and unset decides automatically (#148, #152, #153, #160, #161).
+- **Live capacity route cache:** Remembers the responding `(runtimeModel, endpoint)` per account for 10 minutes (bounded to 64 entries) after a successful fallback stream so subsequent turns skip dead-tier hops and preserve prompt cache, with single-probe eviction on error and automatic bypass under enterprise or env overrides (#146).
+
+### Changed
+
+- **Default endpoint fallbacks:** Removed the dead `daily-cloudcode-pa.sandbox.googleapis.com` fallback so failed consumer requests move directly from `daily-cloudcode-pa.googleapis.com` to `cloudcode-pa.googleapis.com` (#146).
+- **Documentation & dependencies:** Added a prominent Google Antigravity Additional ToS Section 6 account-suspension warning to `README.md` (#154); updated `undici` to `8.12.4` (fixing 6 CVEs, #150), `turndown` to `7.2.5` (#151), and compatible dev dependencies (`@types/node`, `eslint`, `globals`, `prettier`, `typebox`, `typescript-eslint`) while holding `typescript` on `6.x` until `typescript-eslint` supports TS 7 (#149).
+
+### Fixed
+
+- **Claude / GPT-OSS tool-result ordering & interrupted tool calls:** Keep all `functionResponse` parts contiguous ahead of `inlineData`/text parts in user turns following a `functionCall` turn, and synthesize an interrupted-execution error response for historical `functionCall` turns missing a recorded result, preventing HTTP 400 `tool_use ids were found without tool_result blocks` errors (#156, #157).
+- **Capacity retry ladder:** Load-shaped refusals (generic `429 RESOURCE_EXHAUSTED`, `503 No capacity available`) now retry across an abort-aware backoff ladder (`3s, 8s, 15s, 25s` by default; `ANTIGRAVITY_CAPACITY_BACKOFF_MS`, `ANTIGRAVITY_CAPACITY_ATTEMPTS`) walking all endpoints and sibling tiers on every pass, kept independent from empty-response retries (#158, #159).
+- **Pi / Pi-Bolt system prompt sanitization:** Neutralize stock Pi, already-sanitized Pi, and Pi-Bolt default preamble openers wholesale as well as Pi 1.5.2's `codemode scripts and non-LLM models` `<docs>` phrase while preserving `- codemode:`, `CodeModel`, `docs/codemode.md`, and `pi-bolt.js` when wire-native `systemInstruction` is used (#145, #147, #155).
 
 ## [0.14.0] - 2026-11-14
 

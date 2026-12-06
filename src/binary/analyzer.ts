@@ -311,7 +311,6 @@ function extractEndpoints(roStr: string): {
 
   const preferredOrder = [
     "https://daily-cloudcode-pa.googleapis.com",
-    "https://daily-cloudcode-pa.sandbox.googleapis.com",
     "https://cloudcode-pa.googleapis.com",
   ];
   const defaultEndpoint =
@@ -327,7 +326,6 @@ function extractEndpoints(roStr: string): {
       if (
         seen.size === 0 ||
         seen.has(candidate) ||
-        candidate === "https://daily-cloudcode-pa.sandbox.googleapis.com" ||
         candidate === "https://cloudcode-pa.googleapis.com"
       ) {
         fallbackEndpoints.push(candidate);

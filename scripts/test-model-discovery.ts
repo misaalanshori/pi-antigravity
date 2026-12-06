@@ -6,6 +6,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import {
   antigravityHeaders,
+  clearModelCache,
   defaultUserAgent,
   fetchAvailableRuntimeModel,
   mergeAvailableModelsResults,
@@ -286,7 +287,7 @@ try {
   assert.equal(probe.status, 1, "unsupported catalog is a probe failure");
   assert.match(probe.stdout, /FAIL .* supported chat catalog/);
   assert.match(probe.stdout, /PASS https:\/\/cloudcode-pa.googleapis.com supported chat catalog/);
-  assert.match(probe.stdout, /Live discovery probe: 9 passed, 1 failed/);
+  assert.match(probe.stdout, /Live discovery probe: 5 passed, 1 failed/);
 } finally {
   rmSync(probeDir, { recursive: true, force: true });
 }
@@ -313,7 +314,13 @@ clearModelEnumCache();
 registerModelEnum("gemini-9.9-flash-low", "MODEL_DYNAMIC_999");
 const stored = {
   [ANTIGRAVITY_PERSIST_KEY]: {
-    catalog: dynamicCatalog,
+    catalog: {
+      ...dynamicCatalog,
+      models: dynamicCatalog.models.map((model) => ({
+        ...model,
+        name: `${model.name} (Antigravity)`,
+      })),
+    },
     checkedAt: Date.now(),
     modelEnums: snapshotDynamicModelEnums(),
     schemaVersion: CATALOG_SCHEMA_VERSION,
@@ -340,9 +347,10 @@ try {
     signal: new AbortController().signal,
     publish: async () => true,
   });
-  assert(
-    offline.some((model) => model.id === "gemini-9.9-flash"),
-    "dynamic-only models survive an offline restart",
+  assert.equal(
+    offline.find((model) => model.id === "gemini-9.9-flash")?.name,
+    "Gemini 9.9 Flash",
+    "cached models survive offline restart and drop the old display-name suffix",
   );
   assert(
     getAntigravityRequestModelId("gemini-9.9-flash", "low") === "gemini-9.9-flash-low",
@@ -779,7 +787,7 @@ const hydrogenCatalog = buildAntigravityCatalog(hydrogenRawModels, fallback);
 assert.equal(hydrogenCatalog.models.length, 1);
 const hydrogen = hydrogenCatalog.models[0];
 assert.equal(hydrogen.id, "gemini-4-hydrogen");
-assert.equal(hydrogen.name, "Gemini 4 Hydrogen (Antigravity)");
+assert.equal(hydrogen.name, "Gemini 4 Hydrogen");
 assert.equal(hydrogen.thinkingLevelMap?.xhigh, "xhigh");
 assert.equal(hydrogen.thinkingLevelMap?.high, "high");
 assert.equal(hydrogen.thinkingLevelMap?.medium, "medium");
@@ -894,5 +902,50 @@ assert.equal(getMaxOutputTokens("claude-sonnet-5-5", "claude-sonnet-5-5-max"), 1
 assert.equal(getMaxOutputTokens("claude-sonnet-5-6", "claude-sonnet-5-6-low"), 128000);
 assert.equal(getMaxOutputTokens("gemini-4-carbon", "gemini-4-carbon-low"), 262144);
 assert.equal(getMaxOutputTokens("gemini-4-argon", "gemini-4-argon-low"), 65536);
+
+// Gemini 4 Neon also passes extra-allowed filtering and cold-start dynamic lookup
+// resolves grouped public IDs (`gemini-4-neon`, `claude-opus-5-5`, etc.) to their
+// effort-matched runtime tier while skipping disabled entries.
+const neonExtraCatalog = buildAntigravityCatalog(
+  {
+    "gemini-4-neon-low": info("Gemini 4 Neon (Low)", { maxOutputTokens: 262144 }),
+    "gemini-4-neon-high": info("Gemini 4 Neon (High)", { maxOutputTokens: 262144 }),
+    "gemini-4-neon-xhigh": info("Gemini 4 Neon (XHigh)", { maxOutputTokens: 262144 }),
+  },
+  fallback,
+  [{ displayName: "Recommended", groups: [{ modelIds: ["gemini-3.8-flash-low"] }] }],
+);
+assert.equal(neonExtraCatalog.models[0]?.id, "gemini-4-neon");
+assert.equal(neonExtraCatalog.routing["gemini-4-neon"]?.routing?.xhigh, "gemini-4-neon-xhigh");
+assert.equal(getMaxOutputTokens("gemini-4-neon", "gemini-4-neon-high"), 262144);
+assert.equal(getMaxOutputTokens("claude-opus-5-5", "claude-opus-5-5-high"), 128000);
+
+const savedFetchForDynamic = globalThis.fetch;
+clearModelCache();
+try {
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        models: {
+          "gemini-4-neon-low": { displayName: "Gemini 4 Neon (Low)", model: "MODEL_PLACEHOLDER_M534" },
+          "gemini-4-neon-medium": { displayName: "Gemini 4 Neon (Medium)", model: "MODEL_PLACEHOLDER_M533" },
+          "gemini-4-neon-high": { displayName: "Gemini 4 Neon (High)", model: "MODEL_PLACEHOLDER_M532" },
+          "gemini-4-neon-xhigh": { displayName: "Gemini 4 Neon (XHigh)", model: "MODEL_PLACEHOLDER_M535" },
+          "claude-opus-5-5-high": { displayName: "Claude Opus 5.5 (High)", model: "MODEL_PLACEHOLDER_M402" },
+          "gemini-4-carbon-disabled": { displayName: "Gemini 4 Carbon", disabled: true },
+        },
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+
+  assert.equal((await fetchAvailableRuntimeModel("tok", "proj", "gemini-4-neon", "high"))?.id, "gemini-4-neon-high");
+  assert.equal((await fetchAvailableRuntimeModel("tok", "proj", "gemini-4-neon", "xhigh"))?.id, "gemini-4-neon-xhigh");
+  assert.equal((await fetchAvailableRuntimeModel("tok", "proj", "gemini-4-neon", "off"))?.id, "gemini-4-neon-low");
+  assert.equal((await fetchAvailableRuntimeModel("tok", "proj", "claude-opus-5-5", "high"))?.id, "claude-opus-5-5-high");
+  assert.equal(await fetchAvailableRuntimeModel("tok", "proj", "gemini-4-carbon", "high"), undefined);
+} finally {
+  globalThis.fetch = savedFetchForDynamic;
+  clearModelCache();
+}
 
 console.log("model discovery: live metadata, routing, validation, persistence, and TTL passed");

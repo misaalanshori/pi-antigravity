@@ -92,7 +92,7 @@ export function extractRecommendedModelIds(agentModelSorts: unknown): Set<string
 }
 
 export function isExtraAllowedModelId(runtimeId: string): boolean {
-  return /(?:^|-)(?:hydrogen|oxygen|carbon)(?:-|$)/i.test(runtimeId);
+  return /(?:^|-)(?:neon|carbon|hydrogen|oxygen)(?:-|$)/i.test(runtimeId);
 }
 
 export function buildAntigravityCatalog(
@@ -441,9 +441,9 @@ function familyTemplate(
 function publicModelName(group: RuntimeGroup): string {
   const family = group.displayNames.map((name) => displayFamily(name)).find(Boolean);
   if (family) {
-    return `${titleCase(family)} (Antigravity)`;
+    return `${titleCase(family)}`;
   }
-  return `${humanizePublicId(group.publicId)} (Antigravity)`;
+  return `${humanizePublicId(group.publicId)}`;
 }
 
 function titleCase(value: string): string {

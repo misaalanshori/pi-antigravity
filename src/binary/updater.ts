@@ -830,6 +830,15 @@ export function loadPersistedBinaryState(
     }
   }
 
+  const rawCatalog = parsed.catalog as AntigravityCatalog;
+  const catalog: AntigravityCatalog = {
+    models: rawCatalog.models.map((m) => ({
+      ...m,
+      name: typeof m.name === "string" ? m.name.replace(/ \(Antigravity\)$/, "") : m.name,
+    })),
+    routing: rawCatalog.routing,
+  };
+
   return {
     schemaVersion: BINARY_STATE_SCHEMA_VERSION,
     updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
@@ -850,7 +859,7 @@ export function loadPersistedBinaryState(
       : [],
     discoveredModels,
     modelEnums,
-    catalog: parsed.catalog as AntigravityCatalog,
+    catalog,
   };
 }
 
